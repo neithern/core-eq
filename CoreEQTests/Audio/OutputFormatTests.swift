@@ -13,6 +13,15 @@ struct OutputFormatTests {
         #expect(OutputFormat.formatSampleRate(500) == "500 Hz")
     }
 
+    @Test func formatsCompactMenuBarLabels() {
+        #expect(OutputFormat(sampleRate: 44_100, bitDepth: nil).compactRateLabel == "44.1k")
+        #expect(OutputFormat(sampleRate: 48_000, bitDepth: nil).compactRateLabel == "48k")
+        #expect(OutputFormat(sampleRate: 96_000, bitDepth: nil).compactRateLabel == "96k")
+        #expect(OutputFormat(sampleRate: 192_000, bitDepth: nil).compactRateLabel == "192k")
+        #expect(OutputFormat.BitDepth(bits: 24, isFloat: false).compactLabel == "24bit")
+        #expect(OutputFormat.BitDepth(bits: 32, isFloat: true).compactLabel == "32bit F")
+    }
+
     @Test func sortsBitDepthsByWidthThenFloat() {
         let depths: [OutputFormat.BitDepth] = [
             .init(bits: 32, isFloat: true),

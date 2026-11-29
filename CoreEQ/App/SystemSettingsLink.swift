@@ -21,4 +21,14 @@ enum SystemSettingsLink {
         guard let audioCapturePrivacy else { return }
         NSWorkspace.shared.open(audioCapturePrivacy)
     }
+
+    /// Privacy & Security → Automation, where "Music" appears under CoreEQ.
+    static let automationPrivacy = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
+    )
+
+    static func openAutomationPrivacy() {
+        guard let automationPrivacy else { return }
+        NSWorkspace.shared.open(automationPrivacy)
+    }
 }

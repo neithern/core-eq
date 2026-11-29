@@ -16,10 +16,8 @@ extension AudioDevices {
     static func outputFormats(of deviceID: AudioDeviceID) -> OutputFormat.DeviceFormats {
         let currentRate = nominalSampleRate(of: deviceID)
         let nominalRates = availableNominalSampleRates(of: deviceID)
-        let streams = outputStreams(of: deviceID)
 
-        let primaryStream =
-            streams.first { !availablePhysicalFormats(of: $0).isEmpty } ?? streams.first
+        let primaryStream = primaryOutputStream(of: deviceID)
         let currentStreamFormat = primaryStream.flatMap { currentFormat(of: $0) }
 
         let resolvedRate =
@@ -110,7 +108,7 @@ extension AudioDevices {
             mElement: kAudioObjectPropertyElementMain)
     }
 
-    private static func nominalSampleRate(of deviceID: AudioDeviceID) -> Int? {
+    static func nominalSampleRate(of deviceID: AudioDeviceID) -> Int? {
         var addr = globalAddress(kAudioDevicePropertyNominalSampleRate)
         var rate = Float64(0)
         var size = UInt32(MemoryLayout<Float64>.size)
@@ -121,7 +119,7 @@ extension AudioDevices {
     }
 
     @discardableResult
-    private static func setNominalSampleRate(_ rate: Int, on deviceID: AudioDeviceID) -> Bool {
+    static func setNominalSampleRate(_ rate: Int, on deviceID: AudioDeviceID) -> Bool {
         var addr = globalAddress(kAudioDevicePropertyNominalSampleRate)
         var value = Float64(rate)
         let status = AudioObjectSetPropertyData(
@@ -133,7 +131,7 @@ extension AudioDevices {
         return status == noErr
     }
 
-    private static func availableNominalSampleRates(
+    static func availableNominalSampleRates(
         of deviceID: AudioDeviceID
     ) -> [ClosedRange<
         Int
@@ -155,6 +153,12 @@ extension AudioDevices {
             guard low > 0, high >= low else { return nil }
             return low...high
         }
+    }
+
+    /// Primary output stream carrying physical formats for an output device.
+    static func primaryOutputStream(of deviceID: AudioDeviceID) -> AudioStreamID? {
+        let streams = outputStreams(of: deviceID)
+        return streams.first { !availablePhysicalFormats(of: $0).isEmpty } ?? streams.first
     }
 
     private static func outputStreams(of deviceID: AudioDeviceID) -> [AudioStreamID] {

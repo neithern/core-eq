@@ -474,6 +474,11 @@ enum AudioDevices {
         return uid?.takeRetainedValue() as String?
     }
 
+    /// Resolves a persistent device UID back to its current `AudioDeviceID`.
+    static func deviceID(forPersistentID uid: String) -> AudioDeviceID? {
+        allDeviceIDs().first { persistentID(of: $0) == uid }
+    }
+
     // MARK: - Private
 
     private static func allDeviceIDs() -> [AudioDeviceID] {
