@@ -33,6 +33,7 @@
 				Audio/AudioDevices.swift,
 				Audio/AudioEngine.swift,
 				Audio/ExclusiveAccessMonitor.swift,
+				"Audio/SampleRate/AudioDevices+Format.swift",
 				"Extensions/Color+CoreEQ.swift",
 				"Extensions/NSFont+Bold.swift",
 				Resources/AppIcon.icns,

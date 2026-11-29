@@ -44,6 +44,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private weak var quickEQBody: QuickEQBodyView?
     private var cancellables: Set<AnyCancellable> = []
 
+    /// Payload carried by each Format submenu item so the action knows which
+    /// device and target format the user chose.
+    private struct FormatSelection {
+        let deviceID: AudioDeviceID
+        let format: OutputFormat
+        let isCurrent: Bool
+    }
+
     /// The two rows that can unfold a list under themselves.
     private enum ListSection {
         case preset, output
@@ -143,6 +151,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 title: String(localized: "Output", comment: "Menu bar extra section: output device")
             ))
         menu.addItem(outputItem())
+
+        if let formatMenuItem = formatItem() {
+            menu.addItem(formatMenuItem)
+        }
         menu.addItem(.separator())
 
         menu.addItem(
@@ -438,6 +450,76 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             height: MenuListMetrics.rowHeight,
             canExpand: outputs.hasChoice
         )
+    }
+
+    /// The active output device's sample rate and bit depth. Opens a submenu
+    /// listing every supported (sample rate, bit depth) combination flat
+    /// whenever the device offers more than one.
+    private func formatItem() -> NSMenuItem? {
+        guard let deviceID = outputs.defaultDeviceID else { return nil }
+        let deviceFormats = AudioDevices.outputFormats(of: deviceID)
+        guard deviceFormats.current != nil || !deviceFormats.groups.isEmpty else { return nil }
+
+        let value =
+            deviceFormats.current?.label
+            ?? String(
+                localized: "Unavailable",
+                comment: "Menu bar extra row: output format unavailable")
+        let title = String(
+            localized: "Format: \(value)",
+            comment: "Menu bar extra row: current output sample rate and bit depth")
+
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        if deviceFormats.hasChoice {
+            item.isEnabled = true
+            item.submenu = formatSubmenu(for: deviceID, formats: deviceFormats)
+        } else {
+            item.isEnabled = false
+        }
+        return item
+    }
+
+    private func formatSubmenu(
+        for deviceID: AudioDeviceID, formats: OutputFormat.DeviceFormats
+    ) -> NSMenu {
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+
+        for group in formats.groups {
+            let options: [OutputFormat]
+            if group.bitDepths.isEmpty {
+                options = [OutputFormat(sampleRate: group.sampleRate, bitDepth: nil)]
+            } else {
+                options = group.bitDepths.map {
+                    OutputFormat(sampleRate: group.sampleRate, bitDepth: $0)
+                }
+            }
+
+            for format in options {
+                let isCurrent: Bool
+                if format.bitDepth != nil {
+                    isCurrent = formats.current == format
+                } else {
+                    isCurrent = formats.current?.sampleRate == format.sampleRate
+                }
+
+                let item = NSMenuItem(
+                    title: format.label,
+                    action: #selector(selectOutputFormat(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.isEnabled = true
+                item.representedObject = FormatSelection(
+                    deviceID: deviceID, format: format, isCurrent: isCurrent)
+                if isCurrent {
+                    item.state = .on
+                }
+                submenu.addItem(item)
+            }
+        }
+
+        return submenu
     }
 
     /// Builds one of the two value rows: a `MenuRowView` in a view-based item,
@@ -742,6 +824,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// See `MenuPresentation` for why this is not called directly.
     @objc private func openWindow(_ sender: NSMenuItem) {
         MenuPresentation.afterMenuCloses { [weak self] in self?.openMainWindow() }
+    }
+
+    @objc private func selectOutputFormat(_ sender: NSMenuItem) {
+        guard let selection = sender.representedObject as? FormatSelection, !selection.isCurrent
+        else { return }
+        AudioDevices.setOutputFormat(selection.format, on: selection.deviceID)
     }
 
     @objc private func openSettingsItem(_ sender: NSMenuItem) {
