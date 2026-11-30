@@ -7,17 +7,12 @@ import Foundation
 /// the status item, so it behaves exactly like the system Wi‑Fi / Sound menus:
 /// no popover arrow, system menu font, and automatic dismissal when another menu
 /// bar menu opens. Interactive pieces the menu can't express natively — the
-/// header on/off switch, the live response graph, the tone sliders, and the two
-/// choosers — are custom views (`QuickEQMenuViews`, `MenuListViews`) embedded via
+/// header on/off switch, the live response graph, and the tone sliders — are
+/// custom views (`MenuHeaderView`, `QuickEQBodyView`) embedded via
 /// `NSMenuItem.view`.
 ///
-/// Preset and output selection follow the Wi‑Fi menu: the row names the current
-/// value and carries a `>`, and clicking it turns that into a `v` and unfolds
-/// the remaining options *in this menu*, right below the row, scrolling once the
-/// list outgrows its cap. The row stays put, so clicking it again folds the list
-/// away. Only one section is open at a time. Expanding inserts a single list
-/// item into the live menu (`expand(_:in:)`) instead of rebuilding it, so the
-/// menu never flickers and never closes mid-choice.
+/// Output device and preset selection both use standard `NSMenuItem` rows with
+/// leading icons and native submenus.
 ///
 /// The menu is rebuilt each time it opens (`menuNeedsUpdate`), so it always
 /// reflects the current state without any change-observation plumbing.
@@ -53,23 +48,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let isCurrent: Bool
     }
 
-    /// The two rows that can unfold a list under themselves.
-    private enum ListSection {
-        case preset, output
-    }
-
-    /// State of the open menu: which section has its list showing, the value
-    /// rows that own the chevrons, and the list item itself. All of it is torn
-    /// down when the menu closes.
-    private var expandedSection: ListSection?
-    private var disclosureRows: [ListSection: MenuRowView] = [:]
-    private var sectionItems: [ListSection: NSMenuItem] = [:]
-    private var listItem: NSMenuItem?
-
-    /// A list that is fading out and has still to be taken out of the menu.
-    /// Held so nothing can be inserted around it while it is on its way out.
-    private var foldingItem: NSMenuItem?
-    private var foldTimer: Timer?
+    /// Held while the menu is open so tone-slider edits can update the active
+    /// preset's title marker and curve icon in place.
+    private var presetMenuItem: NSMenuItem?
 
     /// Live observation for the two-line format status icon shown while Follow
     /// Music is enabled.
@@ -252,10 +233,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        expandedSection = nil
-        listItem = nil
-        disclosureRows.removeAll()
-        sectionItems.removeAll()
+        presetMenuItem = nil
 
         menu.addItem(headerItem())
         if let failure = engineFailureItem() {
@@ -331,16 +309,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(quitItem)
     }
 
-    /// Every open starts with both sections folded, so nothing is left holding
-    /// on to rows from a menu that no longer exists.
     func menuDidClose(_ menu: NSMenu) {
-        foldTimer?.invalidate()
-        foldTimer = nil
-        foldingItem = nil
-        expandedSection = nil
-        listItem = nil
-        disclosureRows.removeAll()
-        sectionItems.removeAll()
+        presetMenuItem = nil
     }
 
     // MARK: - Items
@@ -581,21 +551,51 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return item
     }
 
-    /// The active preset, with a chevron that unfolds the others below it.
+    /// The active preset, rendered as a standard menu item with its response
+    /// curve as a leading template icon. When more than one preset exists,
+    /// hovering or clicking opens a standard submenu to switch.
     ///
-    /// Its badge is drawn from the working chain rather than from the preset as
-    /// saved, so the thumbnail is the sound in the room right now — including
-    /// any edits, which the dot after the name reports.
+    /// Its icon is drawn from the working chain rather than from the preset as
+    /// saved, so the curve reflects any live Quick EQ edits, which the dot
+    /// after the name also reports.
     private func presetItem() -> NSMenuItem {
-        disclosureItem(
-            for: .preset,
-            title: profileManager.activeProfile.displayName,
-            image: presetBadge(for: profileManager.currentFilters, selected: true),
-            gutter: MenuListMetrics.badgeGutter,
-            height: MenuListMetrics.rowHeight,
-            marker: profileManager.isModified,
-            canExpand: profileManager.profiles.count > 1
-        )
+        let item = NSMenuItem(title: activePresetTitle, action: nil, keyEquivalent: "")
+        Self.applyIcon(presetIcon(for: profileManager.currentFilters), to: item)
+        if profileManager.profiles.count > 1 {
+            item.submenu = presetSubmenu()
+        } else {
+            item.isEnabled = false
+        }
+        presetMenuItem = item
+        return item
+    }
+
+    private var activePresetTitle: String {
+        let name = profileManager.activeProfile.displayName
+        return profileManager.isModified ? "\(name) •" : name
+    }
+
+    /// Standard submenu listing all presets, with each preset's response curve
+    /// icon and a checkmark on the active one.
+    private func presetSubmenu() -> NSMenu {
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        let active = profileManager.activeProfileName
+        for profile in profileManager.profiles {
+            let item = NSMenuItem(
+                title: profile.displayName,
+                action: #selector(selectPreset(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = profile.name
+            Self.applyIcon(presetIcon(for: profile.filters), to: item)
+            item.state = profile.name == active ? .on : .off
+            // Built-ins only: a preset the user made is described by its name.
+            if profile.isBuiltIn { item.toolTip = BuiltInProfiles.descriptions[profile.name] }
+            submenu.addItem(item)
+        }
+        return submenu
     }
 
     private func quickEQItem() -> NSMenuItem {
@@ -614,9 +614,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return item
     }
 
-    /// The device the sound is going to. Clicking it unfolds the others below
-    /// it — unless the machine only has the one, when there is nothing to choose
-    /// between: the row then states where the sound goes, without a chevron.
+    /// The device the sound is going to, rendered as a standard menu item with
+    /// the device's SF Symbol as its leading icon. When more than one output is
+    /// available, hovering or clicking opens a standard submenu to switch.
     private func outputItem() -> NSMenuItem {
         let current = outputs.devices.first { $0.id == outputs.defaultDeviceID }
 
@@ -631,14 +631,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             return item
         }
 
-        return disclosureItem(
-            for: .output,
-            title: current.name,
-            image: Self.deviceIcon(current.symbolName, selected: true),
-            gutter: MenuListMetrics.badgeGutter,
-            height: MenuListMetrics.rowHeight,
-            canExpand: outputs.hasChoice
+        let item = NSMenuItem(title: current.name, action: nil, keyEquivalent: "")
+        Self.applyIcon(
+            NSImage(systemSymbolName: current.symbolName, accessibilityDescription: nil),
+            to: item
         )
+        if outputs.hasChoice {
+            item.submenu = outputSubmenu()
+        } else {
+            item.isEnabled = false
+        }
+        return item
     }
 
     /// The active output device's sample rate and bit depth. Opens a submenu
@@ -733,198 +736,46 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return submenu
     }
 
-    /// Builds one of the two value rows: a `MenuRowView` in a view-based item,
-    /// registered so `expand(_:in:)` knows where to put its list and which
-    /// chevron to turn.
-    private func disclosureItem(
-        for section: ListSection,
-        title: String,
-        image: NSImage? = nil,
-        gutter: CGFloat = 0,
-        height: CGFloat,
-        marker: Bool = false,
-        canExpand: Bool
-    ) -> NSMenuItem {
-        let item = NSMenuItem()
-        let row = MenuRowView(
-            title: title,
-            image: image,
-            gutter: gutter,
-            height: height,
-            marker: marker,
-            accessory: canExpand ? .disclosure(expanded: false) : .none
-        ) { [weak self] in
-            guard canExpand else { return }
-            self?.toggle(section)
+    /// Standard submenu listing all available output devices, with their SF
+    /// Symbols and a checkmark on the active one.
+    private func outputSubmenu() -> NSMenu {
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        for device in outputs.devices {
+            let item = NSMenuItem(
+                title: device.name,
+                action: #selector(selectOutputDevice(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = device.id
+            Self.applyIcon(
+                NSImage(systemSymbolName: device.symbolName, accessibilityDescription: nil),
+                to: item
+            )
+            item.state = device.id == outputs.defaultDeviceID ? .on : .off
+            submenu.addItem(item)
         }
-        item.view = row
-        disclosureRows[section] = row
-        sectionItems[section] = item
-        return item
+        return submenu
     }
 
-    // MARK: - Disclosure
-
-    /// Opens the section under its row, folding away whichever section was open
-    /// — or folds this one away if it was the one open. That second case is what
-    /// makes the value row a way back out: it is still there above the list,
-    /// still showing the current choice, and clicking it closes the list again.
-    private func toggle(_ section: ListSection) {
-        guard let menu = statusItem.menu else { return }
-        let wasOpen = expandedSection == section
-        // Folding a list away is worth watching; swapping one list for another
-        // is not, and letting the old one linger while the new one is inserted
-        // would put two lists in the menu at once.
-        collapse(in: menu, animated: wasOpen)
-        guard !wasOpen else { return }
-        expand(section, in: menu)
-    }
-
-    /// Takes the open list back out and turns its chevron back to `>`.
-    ///
-    /// Animated, the item stays in the menu for the length of the fade and is
-    /// removed by a timer rather than by an animation completion block: a menu
-    /// tracks in its own modal loop, where a block posted to the main queue may
-    /// not run until the menu closes. The timer is added to `.common`, which
-    /// includes the tracking mode, so it fires while the menu is still up.
-    private func collapse(in menu: NSMenu, animated: Bool = false) {
-        if let listItem, menu.index(of: listItem) >= 0 {
-            if animated, let list = listItem.view as? MenuListView {
-                let item = listItem
-                list.playFold()
-                foldingItem = item
-                foldTimer?.invalidate()
-                // Target / action rather than a closure: the item and the menu
-                // are reached from `self` when it fires, so nothing non-sendable
-                // has to be carried across.
-                let timer = Timer(
-                    timeInterval: MenuListMetrics.foldDuration,
-                    target: self,
-                    selector: #selector(foldTimerFired),
-                    userInfo: nil,
-                    repeats: false
-                )
-                RunLoop.main.add(timer, forMode: .common)
-                foldTimer = timer
-            } else {
-                menu.removeItem(listItem)
-            }
+    /// Attaches a leading icon to a standard menu item and opts in to
+    /// displaying it on macOS 27+, where AppKit hides menu item images by
+    /// default unless `preferredImageVisibility` is `.visible`.
+    private static func applyIcon(_ image: NSImage?, to item: NSMenuItem) {
+        item.image = image
+        if #available(macOS 27, *) {
+            item.preferredImageVisibility = .visible
         }
-        listItem = nil
-        if let expandedSection {
-            disclosureRows[expandedSection]?.setExpanded(false)
-        }
-        expandedSection = nil
     }
 
-    @objc private func foldTimerFired() {
-        guard let menu = statusItem.menu else { return }
-        finishFold(in: menu)
-    }
-
-    /// Takes out a list that is still fading, before anything is inserted
-    /// around it — otherwise a fast second click would leave the outgoing list
-    /// in the menu, one row away from where its own removal expects it.
-    private func finishFold(in menu: NSMenu) {
-        foldTimer?.invalidate()
-        foldTimer = nil
-        if let foldingItem, menu.index(of: foldingItem) >= 0 {
-            menu.removeItem(foldingItem)
-        }
-        foldingItem = nil
-    }
-
-    /// Inserts the section's other options directly under its row. The menu is
-    /// open while this runs: AppKit re-lays it out around the new item, which is
-    /// what makes the list appear in place rather than in a submenu.
-    private func expand(_ section: ListSection, in menu: NSMenu) {
-        finishFold(in: menu)
-        guard let rowItem = sectionItems[section] else { return }
-        let index = menu.index(of: rowItem)
-        guard index >= 0 else { return }
-
-        let rows: [MenuRowView]
-        switch section {
-        case .preset: rows = presetRows()
-        case .output: rows = outputRows()
-        }
-        guard !rows.isEmpty else { return }
-
-        let list = MenuListView(rows: rows, rowHeight: MenuListMetrics.rowHeight)
-        let item = NSMenuItem()
-        item.view = list
-        menu.insertItem(item, at: index + 1)
-        list.playUnfold()
-
-        listItem = item
-        expandedSection = section
-        disclosureRows[section]?.setExpanded(true)
-    }
-
-    /// Every preset except the active one — that one is the row above, and
-    /// repeating it here would only offer a choice that changes nothing. Its
-    /// accent-filled badge stays up there too, so this list is all plain
-    /// badges: what else there is, and what each one would sound like.
-    private func presetRows() -> [MenuRowView] {
-        let active = profileManager.activeProfileName
-        return profileManager.profiles
-            .filter { $0.name != active }
-            .map { profile in
-                let row = MenuRowView(
-                    title: profile.displayName,
-                    image: presetBadge(for: profile.filters, selected: false),
-                    gutter: MenuListMetrics.badgeGutter,
-                    height: MenuListMetrics.rowHeight
-                ) { [weak self] in
-                    self?.profileManager.setActiveProfile(name: profile.name)
-                    self?.dismissMenu()
-                }
-                // Built-ins only: a preset the user made is described by its name.
-                if profile.isBuiltIn { row.toolTip = BuiltInProfiles.descriptions[profile.name] }
-                return row
-            }
-    }
-
-    /// Every output device except the one in use. Its accent-filled badge stays
-    /// on the row above, so the list is all plain badges: what else there is.
-    private func outputRows() -> [MenuRowView] {
-        outputs.devices
-            .filter { $0.id != outputs.defaultDeviceID }
-            .map { device in
-                MenuRowView(
-                    title: device.name,
-                    image: Self.deviceIcon(device.symbolName, selected: false),
-                    gutter: MenuListMetrics.badgeGutter,
-                    height: MenuListMetrics.rowHeight
-                ) { [weak self] in
-                    // Through the list, so the menu and the window's picker take
-                    // the same route to a device change — including the optimistic
-                    // update that keeps the selection from flicking back.
-                    self?.outputs.select(device.id)
-                    self?.dismissMenu()
-                }
-            }
-    }
-
-    /// Picking an option closes the menu, as picking one in a submenu did.
-    private func dismissMenu() {
-        statusItem.menu?.cancelTracking()
-    }
-
-    /// A preset's own response curve, in the same circular badge the devices
-    /// wear.
-    ///
-    /// The two choosers are one control used twice, so they are drawn to one
-    /// shape — same row height, same gutter, same badge, same accent fill on
-    /// the one in use. What goes *in* the preset's badge is the thing that
-    /// makes the badge worth its space: a repeated generic glyph on every row
-    /// would be decoration, but a thumbnail of the curve says which preset is
-    /// which before the name is read, and it is the same shape the big plot
-    /// shows when the preset is chosen.
+    /// A preset's own response curve drawn as a standard menu-sized template
+    /// icon (no circular background), so AppKit tints it to match Light/Dark
+    /// mode, hover highlight, and disabled states automatically.
     ///
     /// The magnitudes are computed here, outside the drawing handler, so the
     /// handler captures numbers rather than the filter chain and the engine.
-    private func presetBadge(for filters: [EQFilter], selected: Bool) -> NSImage? {
+    private func presetIcon(for filters: [EQFilter]) -> NSImage {
         let sampleRate = audioEngine.sampleRate
         let biquads = filters.map { Biquad(filter: $0, sampleRate: sampleRate) }
 
@@ -941,15 +792,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             }
         }
 
-        let side = MenuListMetrics.badgeSide
-        return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            (selected ? NSColor.controlAccentColor : NSColor.labelColor.withAlphaComponent(0.12))
-                .setFill()
-            NSBezierPath(ovalIn: rect).fill()
-
+        let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
             // The full slider range fills the box, so a preset that uses all of
             // it reaches the edges and a flat one is a line through the middle.
-            let box = rect.insetBy(dx: 5, dy: 7)
+            let box = rect.insetBy(dx: 1, dy: 3)
             let limit = BuiltInProfiles.gainRange.upperBound
             let path = NSBezierPath()
             for (step, dB) in curve.enumerated() {
@@ -964,50 +810,28 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             path.lineWidth = 1.5
             path.lineCapStyle = .round
             path.lineJoinStyle = .round
-            (selected ? NSColor.white : NSColor.labelColor).setStroke()
+            NSColor.black.setStroke()
             path.stroke()
             return true
         }
-    }
-
-    /// Renders a device SF Symbol inside a circular badge, Control-Center
-    /// style: a translucent circle behind the glyph, or an accent-filled circle
-    /// with a white glyph for the selected device. Drawn into a real bitmap
-    /// because NSMenu ignores symbol configurations and lays out symbol images
-    /// at its own standard size. The drawing handler runs at display time, so
-    /// the dynamic colours resolve correctly for Light / Dark mode.
-    private static func deviceIcon(_ symbolName: String, selected: Bool) -> NSImage? {
-        guard let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
-        else {
-            return nil
-        }
-        let side: CGFloat = 28
-        let glyphInset: CGFloat = 4
-        return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            (selected ? NSColor.controlAccentColor : NSColor.labelColor.withAlphaComponent(0.12))
-                .setFill()
-            NSBezierPath(ovalIn: rect).fill()
-
-            let glyphColor: NSColor = selected ? .white : .labelColor
-            let tinted =
-                symbol.withSymbolConfiguration(
-                    NSImage.SymbolConfiguration(paletteColors: [glyphColor])
-                ) ?? symbol
-
-            let box = rect.insetBy(dx: glyphInset, dy: glyphInset)
-            let symbolSize = tinted.size
-            guard symbolSize.width > 0, symbolSize.height > 0 else { return true }
-            let scale = min(box.width / symbolSize.width, box.height / symbolSize.height)
-            let drawSize = NSSize(
-                width: symbolSize.width * scale, height: symbolSize.height * scale)
-            let origin = NSPoint(
-                x: rect.midX - drawSize.width / 2, y: rect.midY - drawSize.height / 2)
-            tinted.draw(in: NSRect(origin: origin, size: drawSize))
-            return true
-        }
+        image.isTemplate = true
+        return image
     }
 
     // MARK: - Actions
+
+    @objc private func selectOutputDevice(_ sender: NSMenuItem) {
+        guard let deviceID = sender.representedObject as? AudioDeviceID else { return }
+        // Through the list, so the menu and the window's picker take the same
+        // route to a device change — including the optimistic update that keeps
+        // the selection from flicking back.
+        outputs.select(deviceID)
+    }
+
+    @objc private func selectPreset(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        profileManager.setActiveProfile(name: name)
+    }
 
     private func applyTone(axis: QuickEQBodyView.Axis, value: Double) {
         switch axis {
@@ -1022,14 +846,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// Brings the preset row up to date without rebuilding the menu.
     ///
     /// The tone sliders edit the chain from inside the open menu, so the row
-    /// three above them goes stale the moment they are touched: its dot said
-    /// "saved" while the sliders were changing the sound, and its badge drew a
-    /// curve that was no longer the one playing. Both are answers to "what is
-    /// happening right now", so both follow the sliders.
+    /// above them goes stale the moment they are touched: its title and curve
+    /// icon both follow the sliders.
     private func refreshPresetRow() {
-        guard let row = disclosureRows[.preset] else { return }
-        row.setMarker(profileManager.isModified)
-        row.setImage(presetBadge(for: profileManager.currentFilters, selected: true))
+        guard let item = presetMenuItem else { return }
+        item.title = activePresetTitle
+        Self.applyIcon(presetIcon(for: profileManager.currentFilters), to: item)
     }
 
     /// See `MenuPresentation` for why this is not called directly.

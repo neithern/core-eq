@@ -504,22 +504,73 @@ enum AudioDevices {
 
     /// SF Symbol for the device, approximating the system Sound menu's
     /// per-device icons. Combines three signals, most specific first: the
-    /// device name (AirPods models, headsets), the built-in device's data
-    /// source (internal speakers vs the headphone jack), and finally the
-    /// transport type.
+    /// device name (AirPods, Beats, HomePod, Apple TV, Apple displays,
+    /// headsets), the built-in device's data source and Mac model, and finally
+    /// the transport type.
     private static func symbolName(for deviceID: AudioDeviceID) -> String {
-        let name = (name(of: deviceID) ?? "").lowercased()
+        let transport = transportType(of: deviceID)
+        let headphoneJack =
+            transport == kAudioDeviceTransportTypeBuiltIn && isHeadphoneJack(for: deviceID)
+        return symbolName(
+            forName: name(of: deviceID) ?? "",
+            transportType: transport,
+            isHeadphoneJack: headphoneJack
+        )
+    }
 
-        // Name cues identify headphone-class devices regardless of transport
-        // (USB / Bluetooth headsets, the jack's "External Headphones", …).
+    static func symbolName(
+        forName rawName: String,
+        transportType: UInt32,
+        isHeadphoneJack: Bool = false
+    ) -> String {
+        let name = rawName.lowercased()
+
+        // Specific Apple & Beats audio devices, matched by name regardless of
+        // transport (Bluetooth, USB-C, AirPlay, Thunderbolt).
         if name.contains("airpods max") { return "airpodsmax" }
         if name.contains("airpods pro") { return "airpodspro" }
+        if name.contains("airpods 4") {
+            if #available(macOS 15, *) { return "airpods.gen4" }
+            return "airpods.gen3"
+        }
+        if name.contains("airpods 3") || name.contains("airpods (3") { return "airpods.gen3" }
         if name.contains("airpods") { return "airpods" }
-        if ["headphone", "headset", "earphone", "buds"].contains(where: name.contains) {
+
+        if name.contains("powerbeats pro") { return "beats.powerbeatspro" }
+        if name.contains("beats studio buds") { return "beats.studiobuds" }
+        if name.contains("beats fit pro") { return "beats.fit.pro" }
+        if name.contains("beats solo") || name.contains("beats studio") {
+            return "beats.headphones"
+        }
+        if name.contains("powerbeats") || name.contains("beats flex") || name.contains("beatsx") {
+            return "beats.earphones"
+        }
+        if name.contains("beats") { return "beats.headphones" }
+
+        if name.contains("homepod mini") { return "homepodmini" }
+        if name.contains("homepod") { return "homepod" }
+        if name.contains("apple tv") { return "appletv" }
+
+        // Apple displays route audio over USB / Thunderbolt rather than
+        // DisplayPort / HDMI, so match them by name before falling through to
+        // the transport switch.
+        if [
+            "studio display", "pro display", "thunderbolt display", "cinema display",
+        ].contains(where: name.contains) {
+            return "display"
+        }
+
+        if name.contains("vision pro") { return "visionpro" }
+        if name.contains("iphone") { return "iphone" }
+        if name.contains("ipad") { return "ipad" }
+
+        // Generic headphone cues (USB / Bluetooth headsets, the jack's
+        // "External Headphones", localized equivalents).
+        if ["headphone", "headset", "earphone", "buds", "耳机"].contains(where: name.contains) {
             return "headphones"
         }
 
-        switch transportType(of: deviceID) {
+        switch transportType {
         case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE:
             return "headphones"
         case kAudioDeviceTransportTypeAirPlay:
@@ -527,29 +578,32 @@ enum AudioDevices {
         case kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeHDMI:
             return "display"
         case kAudioDeviceTransportTypeBuiltIn:
-            return builtInSymbol(for: deviceID, name: name)
+            return builtInSymbol(forName: name, isHeadphoneJack: isHeadphoneJack)
         default:
             return "speaker.wave.2"
         }
     }
 
-    /// Distinguishes the laptop's internal speakers from the headphone jack:
-    /// both are `builtIn` transport, but their output data source differs
-    /// ('ispk' internal speakers vs 'hdpn' headphones).
-    private static func builtInSymbol(for deviceID: AudioDeviceID, name: String) -> String {
+    /// Distinguishes internal speakers from the headphone jack (`'hdpn'` vs
+    /// `'ispk'`) and maps each Mac family to its own SF Symbol.
+    private static func builtInSymbol(forName name: String, isHeadphoneJack: Bool) -> String {
+        if isHeadphoneJack { return "headphones" }
+        if name.contains("macbook") { return "laptopcomputer" }
+        if name.contains("mac mini") || name.contains("macmini") { return "macmini" }
+        if name.contains("mac studio") || name.contains("macstudio") { return "macstudio" }
+        if name.contains("mac pro") || name.contains("macpro") { return "macpro.gen3" }
+        if name.contains("imac") { return "desktopcomputer" }
+        return "speaker.wave.2"
+    }
+
+    private static func isHeadphoneJack(for deviceID: AudioDeviceID) -> Bool {
         let headphonesSource: UInt32 = 0x6864_706E  // 'hdpn'
         var address = address(
             kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput)
         var source: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
-        if AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &source) == noErr,
-            source == headphonesSource
-        {
-            return "headphones"
-        }
-        // Internal speakers: laptop glyph on MacBooks, generic speaker on
-        // desktop Macs.
-        return name.contains("macbook") ? "laptopcomputer" : "speaker.wave.2"
+        return AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &source) == noErr
+            && source == headphonesSource
     }
 
     private static func transportType(of deviceID: AudioDeviceID) -> UInt32 {
