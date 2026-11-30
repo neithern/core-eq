@@ -30,6 +30,11 @@ struct OutputFormat: Hashable, Sendable {
                 localized: "\(bits)-bit",
                 comment: "Audio stream bit depth, integer, e.g. 24-bit")
         }
+
+        /// Compact label for the two-line menu bar status icon, e.g. "24bit" or "32bit F".
+        var compactLabel: String {
+            isFloat ? "\(bits)bit F" : "\(bits)bit"
+        }
     }
 
     /// One sample rate and every distinct bit depth the device offers at it.
@@ -93,6 +98,16 @@ struct OutputFormat: Hashable, Sendable {
         let rateText = Self.formatSampleRate(sampleRate)
         guard let bitDepth else { return rateText }
         return "\(rateText) · \(bitDepth.label)"
+    }
+
+    /// Compact rate text for the top line of the menu bar status icon, e.g. "44.1k" or "96k".
+    var compactRateLabel: String {
+        guard sampleRate >= 1_000 else { return "\(sampleRate)" }
+        let kilohertz = Double(sampleRate) / 1_000
+        if kilohertz == kilohertz.rounded() {
+            return "\(Int(kilohertz))k"
+        }
+        return String(format: "%.1fk", kilohertz)
     }
 
     /// Groups supported stream formats by ascending sample rate and bit depth.

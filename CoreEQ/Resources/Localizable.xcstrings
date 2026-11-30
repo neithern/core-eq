@@ -11086,6 +11086,65 @@
         }
       }
     },
+    "Follow Music" : {
+      "comment" : "Format submenu item: toggles automatic sample rate sync with Apple Music",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متابعة الموسيقى"
+          }
+        },
+        "cv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Музыка хыҫҫӑн"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seguir a Música"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suivre Musique"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ミュージックに追従"
+          }
+        },
+        "nan-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "綴音樂"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Как в Музыке"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随音乐"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟隨音樂"
+          }
+        }
+      }
+    },
     "Format: %@" : {
       "comment" : "Menu bar extra row: current output sample rate and bit depth",
       "localizations" : {
@@ -19487,6 +19546,65 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「自動」開啟時會自動設定；拖移可手動設定"
+          }
+        }
+      }
+    },
+    "Sets the output to the song's rate when a track starts. Apple Music only." : {
+      "comment" : "Menu bar extra tooltip: explains automatic sample rate sync",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يضبط الخرج على معدل الأغنية عند بدء المقطع. لـ Apple Music فقط."
+          }
+        },
+        "cv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Юрӑ пуҫланнӑ чухне кӑлармалли хатӗре юрӑ ҫаврӑнӑшӗ ҫине куҫарать. Apple Music валли кӑна."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajusta la salida a la frecuencia de la canción al iniciar una pista. Solo Apple Music."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Règle la sortie sur la fréquence du morceau au démarrage. Apple Music uniquement."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "曲の再生開始時に出力を曲のサンプルレートに設定します。Apple Music のみ対応。"
+          }
+        },
+        "nan-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "換歌時共輸出設做歌曲的採樣率。干焦 Apple Music。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Устанавливает частоту вывода по треку при начале воспроизведения. Только Apple Music."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切歌时把输出设为歌曲的采样率。仅限 Apple Music。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "換歌時將輸出設為歌曲的取樣率。僅限 Apple Music。"
           }
         }
       }

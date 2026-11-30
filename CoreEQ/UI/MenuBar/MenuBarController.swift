@@ -31,6 +31,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// on menu open cost a full walk of every device's name, transport, data
     /// source, and stream configuration, twice, every time the menu was opened.
     private let outputs: AudioDeviceList
+    private let settings: SettingsStore
     private let openMainWindow: () -> Void
 
     /// Installed here because opening the Settings scene needs a SwiftUI view
@@ -70,15 +71,34 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var foldingItem: NSMenuItem?
     private var foldTimer: Timer?
 
+    /// Live observation for the two-line format status icon shown while Follow
+    /// Music is enabled.
+    private var lastEngineState: EngineState?
+    private var optimisticFormat: OutputFormat?
+    private var observedFormatDeviceID = AudioDeviceID(kAudioObjectUnknown)
+    private var deviceRateListener: AudioObjectPropertyListenerBlock?
+    private var observedFormatStreamID = AudioStreamID(kAudioObjectUnknown)
+    private var streamFormatListener: AudioObjectPropertyListenerBlock?
+    private var settingsObserver: (any NSObjectProtocol)?
+
+    isolated deinit {
+        removeFormatListeners()
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
+    }
+
     init(
         profileManager: ProfileManager,
         audioEngine: AudioEngine,
         outputs: AudioDeviceList,
+        settings: SettingsStore,
         openMainWindow: @escaping () -> Void
     ) {
         self.profileManager = profileManager
         self.audioEngine = audioEngine
         self.outputs = outputs
+        self.settings = settings
         self.openMainWindow = openMainWindow
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
@@ -117,13 +137,115 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 audioEngine.$status, audioEngine.$isPausedForRecording, audioEngine.$exclusiveHold
             )
             .sink { [weak self] isEnabled, status, isPausedForRecording, exclusiveHold in
-                self?.applyStatusIcon(
-                    for: .init(
-                        status: status, isEnabled: isEnabled,
-                        isPausedForRecording: isPausedForRecording,
-                        exclusiveHold: exclusiveHold))
+                let state = EngineState(
+                    status: status, isEnabled: isEnabled,
+                    isPausedForRecording: isPausedForRecording,
+                    exclusiveHold: exclusiveHold)
+                self?.lastEngineState = state
+                self?.applyStatusIcon(for: state)
             }
             .store(in: &cancellables)
+
+        outputs.$defaultDeviceID
+            .sink { [weak self] deviceID in
+                guard let self else { return }
+                self.optimisticFormat = nil
+                self.observeOutputFormat(on: deviceID)
+                self.refreshStatusItemIcon()
+            }
+            .store(in: &cancellables)
+
+        audioEngine.$sampleRate
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.optimisticFormat = nil
+                self.refreshStatusItemIcon()
+            }
+            .store(in: &cancellables)
+
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshStatusItemIcon()
+            }
+        }
+    }
+
+    private func observeOutputFormat(on deviceID: AudioDeviceID?) {
+        removeFormatListeners()
+        guard let deviceID, deviceID != kAudioObjectUnknown else { return }
+
+        var rateAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        let rateBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, self.observedFormatDeviceID == deviceID else { return }
+                self.optimisticFormat = nil
+                self.refreshStatusItemIcon()
+            }
+        }
+        if AudioObjectAddPropertyListenerBlock(deviceID, &rateAddr, .main, rateBlock) == noErr {
+            observedFormatDeviceID = deviceID
+            deviceRateListener = rateBlock
+        }
+
+        if let streamID = AudioDevices.primaryOutputStream(of: deviceID) {
+            var formatAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioStreamPropertyPhysicalFormat,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain)
+            let formatBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                Task { @MainActor in
+                    guard let self, self.observedFormatStreamID == streamID else { return }
+                    self.optimisticFormat = nil
+                    self.refreshStatusItemIcon()
+                }
+            }
+            if AudioObjectAddPropertyListenerBlock(streamID, &formatAddr, .main, formatBlock)
+                == noErr
+            {
+                observedFormatStreamID = streamID
+                streamFormatListener = formatBlock
+            }
+        }
+    }
+
+    private func removeFormatListeners() {
+        if let deviceRateListener, observedFormatDeviceID != kAudioObjectUnknown {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyNominalSampleRate,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain)
+            AudioObjectRemovePropertyListenerBlock(
+                observedFormatDeviceID, &addr, .main, deviceRateListener)
+        }
+        deviceRateListener = nil
+        observedFormatDeviceID = AudioDeviceID(kAudioObjectUnknown)
+
+        if let streamFormatListener, observedFormatStreamID != kAudioObjectUnknown {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioStreamPropertyPhysicalFormat,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain)
+            AudioObjectRemovePropertyListenerBlock(
+                observedFormatStreamID, &addr, .main, streamFormatListener)
+        }
+        streamFormatListener = nil
+        observedFormatStreamID = AudioStreamID(kAudioObjectUnknown)
+    }
+
+    private func refreshStatusItemIcon() {
+        if let lastEngineState {
+            applyStatusIcon(for: lastEngineState)
+        } else {
+            updateStatusItemIcon()
+        }
     }
 
     // MARK: - Menu construction
@@ -316,14 +438,81 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func applyStatusIcon(for state: EngineState) {
         guard let button = statusItem.button else { return }
         let icon = state.icon
+
+        if settings.syncsOutputSampleRate, let format = activeOutputFormat() {
+            let image = Self.formatStatusIcon(for: format, active: icon == .shaping)
+            image.isTemplate = true
+            image.accessibilityDescription = "\(icon.label), \(format.label)"
+            statusItem.length = NSStatusItem.variableLength
+            button.image = image
+            button.toolTip = "\(icon.label) — \(format.label)"
+            return
+        }
+
         let image =
             NSImage(named: icon.resourceName)
             ?? NSImage(named: "MenuBarIconTemplate")
             ?? NSImage(systemSymbolName: "slider.vertical.3", accessibilityDescription: nil)
         image?.isTemplate = true
         image?.accessibilityDescription = icon.label
+        statusItem.length = NSStatusItem.squareLength
         button.image = image
         button.toolTip = icon.label
+    }
+
+    private func activeOutputFormat() -> OutputFormat? {
+        if let optimisticFormat {
+            return optimisticFormat
+        }
+        guard let deviceID = outputs.defaultDeviceID else { return nil }
+        return AudioDevices.outputFormats(of: deviceID).current
+    }
+
+    /// Renders a two-line template status bar icon showing sample rate on the
+    /// top line (larger) and bit depth on the bottom line.
+    private static func formatStatusIcon(for format: OutputFormat, active: Bool) -> NSImage {
+        let rateText = format.compactRateLabel
+        let depthText = format.bitDepth?.compactLabel
+
+        let color = NSColor.black.withAlphaComponent(active ? 1.0 : 0.45)
+        let rateAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
+            .foregroundColor: color,
+        ]
+        let depthAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .medium),
+            .foregroundColor: color,
+        ]
+
+        let rateString = NSAttributedString(string: rateText, attributes: rateAttributes)
+        let depthString = depthText.map {
+            NSAttributedString(string: $0, attributes: depthAttributes)
+        }
+
+        let rateSize = rateString.size()
+        let depthSize = depthString?.size() ?? .zero
+        let width = max(ceil(max(rateSize.width, depthSize.width)) + 4, 22)
+        let height: CGFloat = 20
+
+        return NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+            if let depthString {
+                // Keep the two lines tight inside the 20 pt menu bar icon height.
+                let rateOrigin = NSPoint(
+                    x: (rect.width - rateSize.width) / 2,
+                    y: rect.height - rateSize.height + 2.0)
+                let depthOrigin = NSPoint(
+                    x: (rect.width - depthSize.width) / 2,
+                    y: 0)
+                rateString.draw(at: rateOrigin)
+                depthString.draw(at: depthOrigin)
+            } else {
+                let rateOrigin = NSPoint(
+                    x: (rect.width - rateSize.width) / 2,
+                    y: (rect.height - rateSize.height) / 2)
+                rateString.draw(at: rateOrigin)
+            }
+            return true
+        }
     }
 
     /// Opacity for the EQ controls: the engine's own answer, not a rule of the
@@ -453,8 +642,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     /// The active output device's sample rate and bit depth. Opens a submenu
-    /// listing every supported (sample rate, bit depth) combination flat
-    /// whenever the device offers more than one.
+    /// with the Follow Music toggle and every supported (sample rate, bit depth)
+    /// combination listed flat.
     private func formatItem() -> NSMenuItem? {
         guard let deviceID = outputs.defaultDeviceID else { return nil }
         let deviceFormats = AudioDevices.outputFormats(of: deviceID)
@@ -470,12 +659,27 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             comment: "Menu bar extra row: current output sample rate and bit depth")
 
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        if deviceFormats.hasChoice {
-            item.isEnabled = true
-            item.submenu = formatSubmenu(for: deviceID, formats: deviceFormats)
-        } else {
-            item.isEnabled = false
-        }
+        item.isEnabled = true
+        item.submenu = formatSubmenu(for: deviceID, formats: deviceFormats)
+        return item
+    }
+
+    /// Toggles automatic sample-rate sync with the track playing in Apple Music.
+    private func rateSyncItem() -> NSMenuItem {
+        let item = NSMenuItem(
+            title: String(
+                localized: "Follow Music",
+                comment: "Format submenu item: toggles automatic sample rate sync with Apple Music"
+            ),
+            action: #selector(toggleRateSync(_:)),
+            keyEquivalent: ""
+        )
+        item.target = self
+        item.isEnabled = true
+        item.state = settings.syncsOutputSampleRate ? .on : .off
+        item.toolTip = String(
+            localized: "Sets the output to the song's rate when a track starts. Apple Music only.",
+            comment: "Menu bar extra tooltip: explains automatic sample rate sync")
         return item
     }
 
@@ -484,6 +688,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     ) -> NSMenu {
         let submenu = NSMenu()
         submenu.autoenablesItems = false
+
+        submenu.addItem(rateSyncItem())
+        if formats.hasChoice {
+            submenu.addItem(.separator())
+        } else {
+            return submenu
+        }
 
         for group in formats.groups {
             let options: [OutputFormat]
@@ -829,7 +1040,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func selectOutputFormat(_ sender: NSMenuItem) {
         guard let selection = sender.representedObject as? FormatSelection, !selection.isCurrent
         else { return }
-        AudioDevices.setOutputFormat(selection.format, on: selection.deviceID)
+        if AudioDevices.setOutputFormat(selection.format, on: selection.deviceID) {
+            optimisticFormat = selection.format
+            refreshStatusItemIcon()
+        }
+    }
+
+    @objc private func toggleRateSync(_ sender: NSMenuItem) {
+        settings.syncsOutputSampleRate.toggle()
+        refreshStatusItemIcon()
     }
 
     @objc private func openSettingsItem(_ sender: NSMenuItem) {
