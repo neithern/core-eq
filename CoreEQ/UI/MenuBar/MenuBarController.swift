@@ -652,16 +652,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let deviceFormats = AudioDevices.outputFormats(of: deviceID)
         guard deviceFormats.current != nil || !deviceFormats.groups.isEmpty else { return nil }
 
-        let value =
+        let title =
             deviceFormats.current?.label
             ?? String(
                 localized: "Unavailable",
                 comment: "Menu bar extra row: output format unavailable")
-        let title = String(
-            localized: "Format: \(value)",
-            comment: "Menu bar extra row: current output sample rate and bit depth")
 
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        Self.applyIcon(
+            NSImage(
+                systemSymbolName: deviceFormats.current?.symbolName ?? "dial.medium",
+                accessibilityDescription: nil),
+            to: item
+        )
         item.isEnabled = true
         item.submenu = formatSubmenu(for: deviceID, formats: deviceFormats)
         return item

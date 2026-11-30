@@ -110,6 +110,16 @@ struct OutputFormat: Hashable, Sendable {
         return String(format: "%.1fk", kilohertz)
     }
 
+    /// SF Symbol representing the sample rate tier (`dial.low` for ≤ 48 kHz,
+    /// `dial.medium` for ≤ 96 kHz, `dial.high` for > 96 kHz).
+    var symbolName: String {
+        switch sampleRate {
+        case ...48_000: return "dial.low"
+        case ...96_000: return "dial.medium"
+        default: return "dial.high"
+        }
+    }
+
     /// Groups supported stream formats by ascending sample rate and bit depth.
     ///
     /// When `preferredChannels` matches at least one PCM descriptor, only

@@ -11145,65 +11145,6 @@
         }
       }
     },
-    "Format: %@" : {
-      "comment" : "Menu bar extra row: current output sample rate and bit depth",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "التنسيق: %@"
-          }
-        },
-        "cv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Формат: %@"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Formato: %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Format : %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フォーマット：%@"
-          }
-        },
-        "nan-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "格式：%@"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Формат: %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "格式：%@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "格式：%@"
-          }
-        }
-      }
-    },
     "Frequency" : {
       "comment" : "Band list column",
       "localizations" : {

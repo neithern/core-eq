@@ -22,6 +22,15 @@ struct OutputFormatTests {
         #expect(OutputFormat.BitDepth(bits: 32, isFloat: true).compactLabel == "32bit F")
     }
 
+    @Test func mapsSampleRateTiersToDialSymbols() {
+        #expect(OutputFormat(sampleRate: 44_100, bitDepth: nil).symbolName == "dial.low")
+        #expect(OutputFormat(sampleRate: 48_000, bitDepth: nil).symbolName == "dial.low")
+        #expect(OutputFormat(sampleRate: 88_200, bitDepth: nil).symbolName == "dial.medium")
+        #expect(OutputFormat(sampleRate: 96_000, bitDepth: nil).symbolName == "dial.medium")
+        #expect(OutputFormat(sampleRate: 176_400, bitDepth: nil).symbolName == "dial.high")
+        #expect(OutputFormat(sampleRate: 192_000, bitDepth: nil).symbolName == "dial.high")
+    }
+
     @Test func sortsBitDepthsByWidthThenFloat() {
         let depths: [OutputFormat.BitDepth] = [
             .init(bits: 32, isFloat: true),
