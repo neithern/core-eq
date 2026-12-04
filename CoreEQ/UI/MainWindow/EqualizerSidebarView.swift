@@ -33,7 +33,9 @@ struct EqualizerSidebarView: View {
     @FocusState private var searchFieldFocused: Bool
 
     @State private var renameText = ""
-    @FocusState private var renameFieldFocused: Bool
+    /// The preset whose name field holds the keyboard. By name, because one field
+    /// can be closing while the next opens: a shared flag ended both.
+    @FocusState private var focusedRename: String?
 
     /// Whether the app mark is under the pointer — its only affordance.
     @State private var isHoveringAppMark = false
@@ -119,6 +121,14 @@ struct EqualizerSidebarView: View {
                 // whatever offset the first layout pass left it at, which for a
                 // list taller than the window is the bottom.
                 .onAppear { scroll.scrollTo(profileManager.activeProfileName, anchor: .center) }
+                // The name is edited in its row, so the row has to be there: not
+                // filtered out, and not off screen, where it isn't built.
+                .onChange(of: profileManager.profileAwaitingRename) { _, name in
+                    guard let name else { return }
+                    if !matches.user.contains(where: { $0.name == name }) { search = "" }
+                    // Once the list has the row.
+                    DispatchQueue.main.async { scroll.scrollTo(name, anchor: .center) }
+                }
             }
             .onDrop(of: [.fileURL, .text, .plainText], isTargeted: nil) { providers in
                 handleDrop(providers: providers)
@@ -213,6 +223,8 @@ struct EqualizerSidebarView: View {
             }
         }
         .onChange(of: autoEQRoute.request) { _, _ in requestCatalog() }
+        .onReceive(EqualizerCommandCenter.shared.willPerform) { commitRename() }
+        .onReceive(EqualizerCommandCenter.shared.requests) { perform($0) }
         // A preset created outside the sidebar arrives as a rename request; seed
         // the field with the generated name so typing replaces it.
         .onChange(of: profileManager.profileAwaitingRename) { _, name in
@@ -353,6 +365,7 @@ struct EqualizerSidebarView: View {
     /// to select, context menu, inline rename — is kept.
     private func presetRow(_ profile: EQProfile) -> some View {
         let isSelected = profile.name == profileManager.activeProfileName
+        let hasUnsavedEdits = profileManager.hasUnsavedEdits(profile.name)
         let isRenaming = profileManager.profileAwaitingRename == profile.name
 
         return HStack(spacing: 6) {
@@ -360,14 +373,18 @@ struct EqualizerSidebarView: View {
                 TextField("Preset name", text: $renameText)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
-                    .focused($renameFieldFocused)
+                    .focused($focusedRename, equals: profile.name)
                     .onSubmit { commitRename() }
                     .onExitCommand { profileManager.profileAwaitingRename = nil }
-                    .onAppear { renameFieldFocused = true }
+                    .onAppear { focusedRename = profile.name }
                     // Clicking anywhere outside the field commits, the way
                     // Finder's inline rename does.
-                    .onChange(of: renameFieldFocused) { _, isFocused in
-                        if !isFocused { commitRename() }
+                    .onChange(of: focusedRename) { previous, _ in
+                        if previous == profile.name,
+                            profileManager.profileAwaitingRename == profile.name
+                        {
+                            commitRename()
+                        }
                     }
             } else {
                 Text(profile.displayName)
@@ -378,7 +395,8 @@ struct EqualizerSidebarView: View {
                 Spacer(minLength: 4)
 
                 // Unsaved changes as a dot rather than a word — the same mark
-                // TextEdit puts in its close button.
+                // TextEdit puts in its close button. On every row that has them,
+                // playing or not: choosing that preset brings them back.
                 //
                 // The only badge on the row. Which preset is active is said by
                 // the selected row's fill, the way every source list on the Mac
@@ -386,7 +404,7 @@ struct EqualizerSidebarView: View {
                 // in the vocabulary of menus, which need a glyph only because
                 // they have no selected row to tint. Leaving the trailing edge
                 // to the dot is what makes the dot readable.
-                if isSelected, profileManager.isModified {
+                if hasUnsavedEdits {
                     Circle()
                         .fill(.secondary)
                         .frame(width: 5, height: 5)
@@ -420,7 +438,7 @@ struct EqualizerSidebarView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(profile.displayName)
         .accessibilityValue(
-            isSelected && profileManager.isModified
+            hasUnsavedEdits
                 ? String(
                     localized: "Edited", comment: "Preset row, for VoiceOver: has unsaved changes")
                 : ""
@@ -485,6 +503,20 @@ struct EqualizerSidebarView: View {
     }
 
     // MARK: - Preset actions
+
+    /// Runs a command chosen in the menu bar, on the active preset.
+    private func perform(_ request: EqualizerCommandCenter.Request) {
+        guard !isPresentingModal else { return }
+        let active = profileManager.activeProfileName
+        switch request {
+        case .browseAutoEQ: openAutoEQBrowser()
+        case .importPreset: showImportDialog()
+        case .pastePreset: previewClipboard()
+        case .exportEqualizerAPO: showExportDialog(for: active, format: .equalizerAPO)
+        case .exportCoreEQ: showExportDialog(for: active, format: .coreEQJSON)
+        case .delete: deletionCandidate = active
+        }
+    }
 
     private enum PresetExportFormat {
         case equalizerAPO
@@ -674,7 +706,7 @@ struct EqualizerSidebarView: View {
         HStack(spacing: 0) {
             Menu {
                 Button("New Preset") {
-                    profileManager.addProfile(filters: profileManager.currentFilters)
+                    profileManager.addProfile()
                 }
 
                 // Also here, not only on the AutoEq button: this menu is where
