@@ -1,7 +1,5 @@
 import Testing
 
-@testable import CoreEQ
-
 struct OutputFormatTests {
     @Test func formatsSampleRatesCleanly() {
         #expect(OutputFormat.formatSampleRate(44_100) == "44.1 kHz")
