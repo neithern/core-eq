@@ -772,8 +772,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// default unless `preferredImageVisibility` is `.visible`.
     private static func applyIcon(_ image: NSImage?, to item: NSMenuItem) {
         item.image = image
-        if #available(macOS 27, *) {
-            item.preferredImageVisibility = .visible
+        // Set dynamically so the project still compiles with the macOS 26 SDK
+        // while opting into `.visible` (rawValue 1) when running on macOS 27+.
+        if #available(macOS 27, *),
+            item.responds(to: NSSelectorFromString("setPreferredImageVisibility:"))
+        {
+            item.setValue(1, forKey: "preferredImageVisibility")
         }
     }
 
